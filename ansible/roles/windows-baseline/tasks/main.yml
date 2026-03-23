@@ -1,0 +1,97 @@
+---
+# Windows Server baseline hardening role
+# Applies security baselines, patch management, and AD configuration
+# ITIL-aligned: each task has a change reference comment
+
+- name: "CHG-001 | Ensure Windows Update service is running"
+  ansible.windows.win_service:
+    name: wuauserv
+    state: started
+    start_mode: auto
+
+- name: "CHG-002 | Configure Windows Update settings via registry"
+  ansible.windows.win_regedit:
+    path: HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: dword
+  loop:
+    - { name: NoAutoUpdate, data: 0 }
+    - { name: AUOptions, data: 4 }
+    - { name: ScheduledInstallDay, data: 0 }
+    - { name: ScheduledInstallTime, data: 3 }
+
+- name: "CHG-003 | Disable unnecessary services (ITIL hardening baseline)"
+  ansible.windows.win_service:
+    name: "{{ item }}"
+    state: stopped
+    start_mode: disabled
+  loop:
+    - RemoteRegistry
+    - Spooler
+  ignore_errors: true
+
+- name: "CHG-004 | Ensure Windows Firewall is enabled for all profiles"
+  community.windows.win_firewall:
+    profiles:
+      - Domain
+      - Private
+      - Public
+    state: enabled
+    inbound_action: block
+    outbound_action: allow
+
+- name: "CHG-005 | Set minimum password length policy"
+  ansible.windows.win_security_policy:
+    section: System Access
+    key: MinimumPasswordLength
+    value: "14"
+
+- name: "CHG-006 | Set account lockout threshold"
+  ansible.windows.win_security_policy:
+    section: System Access
+    key: LockoutBadCount
+    value: "5"
+
+- name: "CHG-007 | Disable SMBv1 (security hardening)"
+  ansible.windows.win_shell: |
+    Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force
+  changed_when: true
+
+- name: "CHG-008 | Enable RDP with NLA required"
+  ansible.windows.win_regedit:
+    path: "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp"
+    name: UserAuthentication
+    data: 1
+    type: dword
+
+- name: "CHG-009 | Install Windows features required for monitoring agent"
+  ansible.windows.win_feature:
+    name:
+      - SNMP-Service
+      - SNMP-WMI-Provider
+    state: present
+  ignore_errors: true
+
+- name: "CHG-010 | Ensure event log sizes meet compliance requirements"
+  ansible.windows.win_shell: |
+    wevtutil sl Security /ms:1073741824
+    wevtutil sl System /ms:524288000
+    wevtutil sl Application /ms:524288000
+  changed_when: true
+
+- name: "CHG-011 | Deploy Prometheus node exporter (Windows)"
+  ansible.windows.win_get_url:
+    url: "https://github.com/prometheus-community/windows_exporter/releases/download/v0.25.1/windows_exporter-0.25.1-amd64.msi"
+    dest: "C:\\Temp\\windows_exporter.msi"
+  ignore_errors: true
+
+- name: "CHG-012 | Record baseline configuration to file"
+  ansible.windows.win_copy:
+    content: |
+      Baseline applied: {{ ansible_date_time.iso8601 }}
+      Host: {{ inventory_hostname }}
+      Ansible version: {{ ansible_version.full }}
+      Role: windows-baseline
+      ITIL Change: CHG-BASELINE-{{ ansible_date_time.date }}
+    dest: "C:\\Windows\\Temp\\ansible_baseline_record.txt"
